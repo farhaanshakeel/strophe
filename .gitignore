@@ -1,0 +1,14 @@
+﻿# Secrets and local environment configuration
+.env
+.env.*
+!.env.example
+
+# Dependencies
+node_modules/
+
+# Build and test output
+dist/
+coverage/
+
+# Debug logs
+npm-debug.log*
