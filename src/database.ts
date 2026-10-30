@@ -19,11 +19,20 @@ interface ProfileRow {
 export const DEFAULT_DATABASE_PATH = resolve(process.cwd(), "data", "strophe.sqlite");
 export const MAX_ABOUT_LENGTH = 1024;
 
+export class AboutValidationError extends Error {
+  public constructor(message: string) {
+    super(message);
+    this.name = "AboutValidationError";
+  }
+}
+
 export function validateAbout(about: string): string {
   const trimmed = about.trim();
 
   if (trimmed.length > MAX_ABOUT_LENGTH) {
-    throw new Error(`About text must be ${MAX_ABOUT_LENGTH} characters or fewer.`);
+    throw new AboutValidationError(
+      `About text must be ${MAX_ABOUT_LENGTH} characters or fewer.`,
+    );
   }
 
   return trimmed;

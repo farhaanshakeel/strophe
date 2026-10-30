@@ -3,7 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { ProfileDatabase, validateAbout } from "../src/database";
+import {
+  AboutValidationError,
+  MAX_ABOUT_LENGTH,
+  ProfileDatabase,
+  validateAbout,
+} from "../src/database";
 
 function withDatabase(callback: (path: string) => void): void {
   const directory = mkdtempSync(join(tmpdir(), "strophe-"));
@@ -54,6 +59,18 @@ test("updates and persists the about field", () => {
   });
 });
 
-test("rejects about text over the Discord option limit", () => {
-  assert.throws(() => validateAbout("a".repeat(1025)), /1024 characters or fewer/);
+test("trims whitespace and accepts an empty About field", () => {
+  assert.equal(validateAbout("  Writer  "), "Writer");
+  assert.equal(validateAbout("   "), "");
+});
+
+test("accepts About text at the maximum length", () => {
+  assert.equal(validateAbout("a".repeat(MAX_ABOUT_LENGTH)).length, MAX_ABOUT_LENGTH);
+});
+
+test("rejects About text over the Discord option limit", () => {
+  assert.throws(
+    () => validateAbout("a".repeat(MAX_ABOUT_LENGTH + 1)),
+    AboutValidationError,
+  );
 });

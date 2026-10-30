@@ -5,7 +5,11 @@ import {
   SlashCommandBuilder,
   User,
 } from "discord.js";
-import { MemberProfile, ProfileDatabase } from "../database";
+import {
+  AboutValidationError,
+  MemberProfile,
+  ProfileDatabase,
+} from "../database";
 
 export const profileCommand = new SlashCommandBuilder()
   .setName("profile")
@@ -75,7 +79,7 @@ export async function executeProfile(
     try {
       updatedProfile = database.updateAbout(profile.userId, about);
     } catch (error: unknown) {
-      if (error instanceof Error && error.message.includes("About text must be")) {
+      if (error instanceof AboutValidationError) {
         await interaction.reply({ content: error.message, ephemeral: true });
         return;
       }
