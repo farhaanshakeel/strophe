@@ -57,12 +57,20 @@ function createProfileEmbed(profile: MemberProfile, displayName: string): EmbedB
   return embed;
 }
 
-async function getDisplayName(
+export async function getDisplayName(
   interaction: ChatInputCommandInteraction,
   user: User,
 ): Promise<string> {
-  const member = await interaction.guild?.members.fetch(user.id);
-  return member?.displayName ?? user.displayName;
+  if (!interaction.guild) {
+    return user.displayName;
+  }
+
+  try {
+    const member = await interaction.guild.members.fetch(user.id);
+    return member?.displayName ?? user.displayName;
+  } catch {
+    return user.displayName;
+  }
 }
 
 export async function executeProfile(
