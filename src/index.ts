@@ -1,10 +1,13 @@
 import { Client, Events, GatewayIntentBits } from "discord.js";
 import { loadConfig } from "./config";
+import { ProfileDatabase } from "./database";
 import { executePing } from "./commands/ping";
+import { executeProfile } from "./commands/profile";
 
 async function start(): Promise<void> {
   const config = loadConfig();
   const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+  const database = new ProfileDatabase();
   let shuttingDown = false;
 
   client.once(Events.ClientReady, (readyClient) => {
@@ -12,12 +15,16 @@ async function start(): Promise<void> {
   });
 
   client.on(Events.InteractionCreate, async (interaction) => {
-    if (!interaction.isChatInputCommand() || interaction.commandName !== "ping") {
+    if (!interaction.isChatInputCommand()) {
       return;
     }
 
     try {
-      await executePing(interaction);
+      if (interaction.commandName === "ping") {
+        await executePing(interaction);
+      } else if (interaction.commandName === "profile") {
+        await executeProfile(interaction, database);
+      }
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
       console.error(`Command handling failed: ${message}`);
@@ -32,6 +39,7 @@ async function start(): Promise<void> {
     shuttingDown = true;
     console.log(`Received ${signal}; shutting down.`);
     client.destroy();
+    database.close();
   };
 
   process.once("SIGINT", () => {
