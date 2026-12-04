@@ -1,33 +1,102 @@
-import { Client, Events, GatewayIntentBits } from "discord.js";
+import {
+  ActivityType,
+  Client,
+  Events,
+  GatewayIntentBits,
+} from "discord.js";
+import { createChatActivityHandler } from "./chat-activity";
 import { loadConfig } from "./config";
 import { ProfileDatabase } from "./database";
 import { executePing } from "./commands/ping";
 import { executeProfile } from "./commands/profile";
+import {
+  executeEmbed,
+  handleEmbedButton,
+  handleEmbedChannelSelect,
+  handleEmbedModal,
+  handleEmbedPollButton,
+} from "./commands/embed";
+import { executeSPoints, handleSPointsButton } from "./commands/spoints";
+import { executeMessage } from "./commands/message";
+import { executeForumPost } from "./commands/forum-post";
+import { executeContests } from "./commands/contests";
+import { executeButtons, handleButtonAction } from "./commands/buttons";
 
 async function start(): Promise<void> {
   const config = loadConfig();
-  const client = new Client({ intents: [GatewayIntentBits.Guilds] });
+  const client = new Client({
+    intents: [
+      GatewayIntentBits.Guilds,
+      GatewayIntentBits.GuildMessages,
+      GatewayIntentBits.MessageContent,
+    ],
+  });
   const database = new ProfileDatabase();
+  const handleChatActivity = createChatActivityHandler();
   let shuttingDown = false;
 
   client.once(Events.ClientReady, (readyClient) => {
     console.log(`Ready as ${readyClient.user.tag}`);
+    readyClient.user.setPresence({
+      status: "dnd",
+      activities: [
+        {
+          name: "Custom Status",
+          state: "To err is human; to forgive, divine",
+          type: ActivityType.Custom,
+        },
+      ],
+    });
   });
 
   client.on(Events.InteractionCreate, async (interaction) => {
-    if (!interaction.isChatInputCommand()) {
-      return;
-    }
-
     try {
-      if (interaction.commandName === "ping") {
+      if (interaction.isButton() && interaction.customId.startsWith("button-action:")) {
+        await handleButtonAction(interaction, database);
+      } else if (interaction.isButton() && interaction.customId.startsWith("embed-poll:")) {
+        await handleEmbedPollButton(interaction, database);
+      } else if (interaction.isButton() && interaction.customId.startsWith("embed:")) {
+        await handleEmbedButton(interaction, client, database);
+      } else if (interaction.isButton() && interaction.customId.startsWith("spoints:")) {
+        await handleSPointsButton(interaction, database);
+      } else if (
+        interaction.isChannelSelectMenu() &&
+        interaction.customId.startsWith("embed:")
+      ) {
+        await handleEmbedChannelSelect(interaction);
+      } else if (interaction.isModalSubmit() && interaction.customId.startsWith("embed:")) {
+        await handleEmbedModal(interaction);
+      } else if (!interaction.isChatInputCommand()) {
+        return;
+      } else if (interaction.commandName === "ping") {
         await executePing(interaction);
       } else if (interaction.commandName === "profile") {
         await executeProfile(interaction, database);
+      } else if (interaction.commandName === "embed") {
+        await executeEmbed(interaction);
+      } else if (interaction.commandName === "spoints") {
+        await executeSPoints(interaction);
+      } else if (interaction.commandName === "message") {
+        await executeMessage(interaction);
+      } else if (interaction.commandName === "forum-post") {
+        await executeForumPost(interaction);
+      } else if (interaction.commandName === "contests") {
+        await executeContests(interaction, database);
+      } else if (interaction.commandName === "button") {
+        await executeButtons(interaction, client, database);
       }
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
       console.error(`Command handling failed: ${message}`);
+    }
+  });
+
+  client.on(Events.MessageCreate, async (message) => {
+    try {
+      await handleChatActivity(message);
+    } catch (error: unknown) {
+      const detail = error instanceof Error ? error.message : String(error);
+      console.error(`Chat activity response failed: ${detail}`);
     }
   });
 

@@ -2,6 +2,12 @@ import { REST, Routes } from "discord.js";
 import { loadConfig } from "./config";
 import { pingCommand } from "./commands/ping";
 import { profileCommand } from "./commands/profile";
+import { embedCommand } from "./commands/embed";
+import { spointsCommand } from "./commands/spoints";
+import { messageCommand } from "./commands/message";
+import { contestsCommand } from "./commands/contests";
+import { buttonCommand } from "./commands/buttons";
+import { forumPostCommand } from "./commands/forum-post";
 
 async function registerCommands(): Promise<void> {
   const config = loadConfig();
@@ -9,7 +15,18 @@ async function registerCommands(): Promise<void> {
 
   await rest.put(
     Routes.applicationGuildCommands(config.clientId, config.guildId),
-    { body: [pingCommand.toJSON(), profileCommand.toJSON()] },
+    {
+      body: [
+        pingCommand.toJSON(),
+        profileCommand.toJSON(),
+        embedCommand.toJSON(),
+        spointsCommand.toJSON(),
+        messageCommand.toJSON(),
+        contestsCommand.toJSON(),
+        buttonCommand.toJSON(),
+        forumPostCommand.toJSON(),
+      ],
+    },
   );
 
   console.log("Registered guild slash commands.");

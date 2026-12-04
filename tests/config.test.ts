@@ -23,3 +23,4 @@ test("loadConfig returns trimmed required values", () => {
     },
   );
 });
+

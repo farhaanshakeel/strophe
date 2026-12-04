@@ -8,6 +8,7 @@ import {
 import {
   AboutValidationError,
   MemberProfile,
+  ProfileFieldValidationError,
   ProfileDatabase,
 } from "../database";
 
@@ -34,7 +35,21 @@ export const profileCommand = new SlashCommandBuilder()
           .setName("about")
           .setDescription("A short description about you.")
           .setMaxLength(1024)
-          .setRequired(true),
+          .setRequired(false),
+      )
+      .addStringOption((option) =>
+        option
+          .setName("interests")
+          .setDescription("Writing interests, subjects, techniques, or forms.")
+          .setMaxLength(1024)
+          .setRequired(false),
+      )
+      .addStringOption((option) =>
+        option
+          .setName("genres")
+          .setDescription("Preferred genres to write or read.")
+          .setMaxLength(1024)
+          .setRequired(false),
       ),
   );
 
@@ -42,35 +57,70 @@ function formatDate(value: string): string {
   return `<t:${Math.floor(new Date(value).getTime() / 1000)}:f>`;
 }
 
-function createProfileEmbed(profile: MemberProfile, displayName: string): EmbedBuilder {
+function formatJoinedDate(joinedAt: Date | null): string {
+  return joinedAt
+    ? `<t:${Math.floor(joinedAt.getTime() / 1000)}:D>`
+    : "Unavailable";
+}
+
+export function createProfileEmbed(
+  profile: MemberProfile,
+  displayName: string,
+  joinedAt: Date | null,
+  avatarUrl?: string,
+  sPoints = 0,
+): EmbedBuilder {
   const embed = new EmbedBuilder()
     .setTitle(`${displayName}'s profile`)
     .addFields(
-      { name: "Created", value: formatDate(profile.createdAt), inline: true },
+      { name: "Display name", value: displayName },
+      { name: "Joined server", value: formatJoinedDate(joinedAt), inline: true },
       { name: "Last updated", value: formatDate(profile.updatedAt), inline: true },
+      { name: "S Points", value: String(sPoints), inline: true },
+      { name: "Contests won", value: String(profile.contestsWon), inline: true },
     );
+
+  if (avatarUrl) {
+    embed.setThumbnail(avatarUrl);
+  }
 
   if (profile.about) {
     embed.addFields({ name: "About", value: profile.about });
   }
+  if (profile.writingInterests) {
+    embed.addFields({ name: "Writing interests", value: profile.writingInterests });
+  }
+  if (profile.preferredGenres) {
+    embed.addFields({ name: "Preferred genres", value: profile.preferredGenres });
+  }
+  if (profile.favouriteWorks) {
+    embed.addFields({ name: "Favourite works", value: profile.favouriteWorks });
+  }
 
   return embed;
+}
+
+async function getGuildMember(
+  interaction: ChatInputCommandInteraction,
+  user: User,
+): Promise<GuildMember | null> {
+  if (!interaction.guild) {
+    return null;
+  }
+
+  try {
+    return await interaction.guild.members.fetch(user.id);
+  } catch {
+    return null;
+  }
 }
 
 export async function getDisplayName(
   interaction: ChatInputCommandInteraction,
   user: User,
 ): Promise<string> {
-  if (!interaction.guild) {
-    return user.displayName;
-  }
-
-  try {
-    const member = await interaction.guild.members.fetch(user.id);
-    return member?.displayName ?? user.displayName;
-  } catch {
-    return user.displayName;
-  }
+  const member = await getGuildMember(interaction, user);
+  return member?.displayName ?? user.displayName;
 }
 
 export async function executeProfile(
@@ -80,14 +130,25 @@ export async function executeProfile(
   const subcommand = interaction.options.getSubcommand();
 
   if (subcommand === "edit") {
-    const about = interaction.options.getString("about", true);
     const profile = database.getOrCreateProfile(interaction.user.id);
     let updatedProfile: MemberProfile;
 
     try {
-      updatedProfile = database.updateAbout(profile.userId, about);
+      const about = interaction.options.getString("about");
+      const interests = interaction.options.getString("interests");
+      const genres = interaction.options.getString("genres");
+
+      if (about !== null) {
+        updatedProfile = database.updateAbout(profile.userId, about);
+      } else if (interests !== null) {
+        updatedProfile = database.updateWritingInterests(profile.userId, interests);
+      } else if (genres !== null) {
+        updatedProfile = database.updatePreferredGenres(profile.userId, genres);
+      } else {
+        throw new Error("At least one profile field must be provided.");
+      }
     } catch (error: unknown) {
-      if (error instanceof AboutValidationError) {
+      if (error instanceof ProfileFieldValidationError) {
         await interaction.reply({ content: error.message, ephemeral: true });
         return;
       }
@@ -95,15 +156,37 @@ export async function executeProfile(
       throw error;
     }
 
+    const member = await getGuildMember(interaction, interaction.user);
     await interaction.reply({
-      content: "Your profile was updated.",
-      embeds: [createProfileEmbed(updatedProfile, interaction.user.displayName)],
+        content: "Your profile was updated.",
+        embeds: [
+          createProfileEmbed(
+            updatedProfile,
+            member?.displayName ?? interaction.user.displayName,
+            member?.joinedAt ?? null,
+            member?.displayAvatarURL() ?? interaction.user.displayAvatarURL(),
+            database.getSPoints(updatedProfile.userId),
+          ),
+        ],
+        ephemeral: true,
     });
     return;
   }
 
   const selectedUser = interaction.options.getUser("user") ?? interaction.user;
   const profile = database.getOrCreateProfile(selectedUser.id);
-  const displayName = await getDisplayName(interaction, selectedUser);
-  await interaction.reply({ embeds: [createProfileEmbed(profile, displayName)] });
+  const member = await getGuildMember(interaction, selectedUser);
+  const displayName = member?.displayName ?? selectedUser.displayName;
+  const sPoints = database.getSPoints(profile.userId);
+  await interaction.reply({
+    embeds: [
+      createProfileEmbed(
+        profile,
+        displayName,
+        member?.joinedAt ?? null,
+        member?.displayAvatarURL() ?? selectedUser.displayAvatarURL(),
+        sPoints,
+      ),
+    ],
+  });
 }
