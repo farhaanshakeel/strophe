@@ -24,6 +24,10 @@ import { executeButtons, handleButtonAction } from "./commands/buttons";
 
 async function start(): Promise<void> {
   const config = loadConfig();
+  const database = await ProfileDatabase.connect(
+    config.mongodbUri,
+    config.mongodbDatabase,
+  );
   const client = new Client({
     intents: [
       GatewayIntentBits.Guilds,
@@ -31,7 +35,6 @@ async function start(): Promise<void> {
       GatewayIntentBits.MessageContent,
     ],
   });
-  const database = new ProfileDatabase();
   const handleChatActivity = createChatActivityHandler();
   let shuttingDown = false;
 
@@ -108,7 +111,7 @@ async function start(): Promise<void> {
     shuttingDown = true;
     console.log(`Received ${signal}; shutting down.`);
     client.destroy();
-    database.close();
+    await database.close();
   };
 
   process.once("SIGINT", () => {
@@ -118,7 +121,12 @@ async function start(): Promise<void> {
     void shutdown("SIGTERM");
   });
 
-  await client.login(config.token);
+  try {
+    await client.login(config.token);
+  } catch (error: unknown) {
+    await database.close();
+    throw error;
+  }
 }
 
 start().catch((error: unknown) => {

@@ -8,15 +8,20 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "register-commands": "tsx src/register-commands.ts",
+    "migrate:mongodb": "tsx src/migrate-sqlite-to-mongodb.ts",
     "test": "node --import tsx --test tests/*.test.ts"
   },
   "keywords": ["discord", "bot"],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
+  "engines": {
+    "node": ">=20.19.0"
+  },
   "dependencies": {
     "discord.js": "^14.25.1",
-    "dotenv": "^16.6.1"
+    "dotenv": "^16.6.1",
+    "mongodb": "^7.10.0"
   },
   "devDependencies": {
     "@types/node": "^22.15.30",

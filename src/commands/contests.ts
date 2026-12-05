@@ -55,8 +55,8 @@ export async function executeContests(
   }
 
   try {
-    const profile = database.getOrCreateProfile(member.id);
-    const updatedProfile = database.addContestsWon(profile.userId, amount);
+    const profile = await database.getOrCreateProfile(member.id);
+    const updatedProfile = await database.addContestsWon(profile.userId, amount);
     await interaction.reply({
       content: `Added ${amount} contest win${amount === 1 ? "" : "s"} to <@${member.id}>. Their total is now ${updatedProfile.contestsWon}.`,
       ephemeral: true,

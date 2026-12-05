@@ -520,10 +520,10 @@ export async function executeButtons(
   let actionsCreated = false;
   let pollCreated = false;
   try {
-    database.createButtonActions(actionRecords);
+    await database.createButtonActions(actionRecords);
     actionsCreated = actionRecords.length > 0;
     if (pollId && yesLabel && noLabel) {
-      database.createEmbedPoll(pollId, yesLabel, noLabel);
+      await database.createEmbedPoll(pollId, yesLabel, noLabel);
       pollCreated = true;
     }
 
@@ -538,10 +538,10 @@ export async function executeButtons(
   } catch (error: unknown) {
     try {
       if (pollCreated && pollId) {
-        database.deleteEmbedPoll(pollId);
+        await database.deleteEmbedPoll(pollId);
       }
       if (actionsCreated) {
-        database.deleteButtonActions(actionRecords.map((action) => action.actionId));
+        await database.deleteButtonActions(actionRecords.map((action) => action.actionId));
       }
     } catch (cleanupError: unknown) {
       const detail = cleanupError instanceof Error ? cleanupError.message : String(cleanupError);
@@ -560,7 +560,7 @@ export async function handleButtonAction(
   database: ProfileDatabase,
 ): Promise<void> {
   const actionId = interaction.customId.slice("button-action:".length);
-  const action = database.getButtonAction(actionId);
+  const action = await database.getButtonAction(actionId);
   if (!action) {
     await interaction.reply({
       content: "This button action is no longer available.",
@@ -616,7 +616,7 @@ export async function handleButtonAction(
     }
 
     if (action.actionType === "next_public" || action.actionType === "next_private") {
-      const message = database.advanceButtonSequence(action.actionId, interaction.user.id);
+      const message = await database.advanceButtonSequence(action.actionId, interaction.user.id);
       if (!message) {
         await interaction.editReply("There are no more responses in this sequence.");
         return;

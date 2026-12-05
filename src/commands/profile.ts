@@ -130,7 +130,7 @@ export async function executeProfile(
   const subcommand = interaction.options.getSubcommand();
 
   if (subcommand === "edit") {
-    const profile = database.getOrCreateProfile(interaction.user.id);
+    const profile = await database.getOrCreateProfile(interaction.user.id);
     let updatedProfile: MemberProfile;
 
     try {
@@ -139,11 +139,11 @@ export async function executeProfile(
       const genres = interaction.options.getString("genres");
 
       if (about !== null) {
-        updatedProfile = database.updateAbout(profile.userId, about);
+        updatedProfile = await database.updateAbout(profile.userId, about);
       } else if (interests !== null) {
-        updatedProfile = database.updateWritingInterests(profile.userId, interests);
+        updatedProfile = await database.updateWritingInterests(profile.userId, interests);
       } else if (genres !== null) {
-        updatedProfile = database.updatePreferredGenres(profile.userId, genres);
+        updatedProfile = await database.updatePreferredGenres(profile.userId, genres);
       } else {
         throw new Error("At least one profile field must be provided.");
       }
@@ -165,7 +165,7 @@ export async function executeProfile(
             member?.displayName ?? interaction.user.displayName,
             member?.joinedAt ?? null,
             member?.displayAvatarURL() ?? interaction.user.displayAvatarURL(),
-            database.getSPoints(updatedProfile.userId),
+            await database.getSPoints(updatedProfile.userId),
           ),
         ],
         ephemeral: true,
@@ -174,10 +174,10 @@ export async function executeProfile(
   }
 
   const selectedUser = interaction.options.getUser("user") ?? interaction.user;
-  const profile = database.getOrCreateProfile(selectedUser.id);
+  const profile = await database.getOrCreateProfile(selectedUser.id);
   const member = await getGuildMember(interaction, selectedUser);
   const displayName = member?.displayName ?? selectedUser.displayName;
-  const sPoints = database.getSPoints(profile.userId);
+  const sPoints = await database.getSPoints(profile.userId);
   await interaction.reply({
     embeds: [
       createProfileEmbed(

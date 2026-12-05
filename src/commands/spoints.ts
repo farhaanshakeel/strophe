@@ -195,7 +195,7 @@ export async function handleSPointsButton(
 
   session.awarding = true;
   try {
-    const balance = database.awardManualPoints(
+    const balance = await database.awardManualPoints(
       session.memberId,
       session.amount,
       interaction.user.id,

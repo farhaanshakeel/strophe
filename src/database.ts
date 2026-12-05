@@ -1,6 +1,9 @@
-import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import {
+  Collection,
+  Db,
+  MongoClient,
+  WithId,
+} from "mongodb";
 
 export interface MemberProfile {
   userId: string;
@@ -51,33 +54,59 @@ export interface StoredButtonAction {
   nextMessages: string[];
 }
 
-function parseButtonMessages(value: string | null): string[] {
-  if (!value) {
-    return [];
-  }
-  const parsed: unknown = JSON.parse(value);
-  if (!Array.isArray(parsed) || parsed.some((message) => typeof message !== "string")) {
-    throw new Error("Stored button messages are invalid.");
-  }
-  return parsed;
-}
-
 export type LiteraryTag = "WRITER" | "POET" | "BOTH" | "UNCLASSIFIED";
 
-interface ProfileRow {
-  user_id: string;
+interface ProfileDocument {
+  userId: string;
   about: string;
-  writing_interests: string;
-  preferred_genres: string;
-  favourite_works: string;
-  contests_won: number;
-  about_manually_edited: number;
-  introduction_message_id: string | null;
-  created_at: string;
-  updated_at: string;
+  writingInterests: string;
+  preferredGenres: string;
+  favouriteWorks: string;
+  contestsWon: number;
+  aboutManuallyEdited: boolean;
+  introductionMessageId: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
-export const DEFAULT_DATABASE_PATH = resolve(process.cwd(), "data", "strophe.sqlite");
+interface PollDocument {
+  pollId: string;
+  yesLabel: string;
+  noLabel: string;
+  createdAt: string;
+}
+
+interface PollVoteDocument {
+  pollId: string;
+  memberId: string;
+  choice: EmbedPollChoice;
+}
+
+interface ButtonActionDocument {
+  actionId: string;
+  actionType: ButtonActionType;
+  roleId: string | null;
+  responseText: string | null;
+  nextMessages: string[];
+  createdAt: string;
+}
+
+interface ButtonProgressDocument {
+  actionId: string;
+  memberId: string;
+  nextIndex: number;
+}
+
+interface SPointsLedgerDocument {
+  memberId: string;
+  points: number;
+  rewardType: string;
+  exchangeId: string;
+  administratorId: string;
+  reason: string;
+  awardedAt: string;
+}
+
 export const MAX_PROFILE_FIELD_LENGTH = 1024;
 export const MAX_ABOUT_LENGTH = MAX_PROFILE_FIELD_LENGTH;
 export const MAX_CONTESTS_WON = 2_147_483_647;
@@ -120,225 +149,160 @@ export function validateProfileField(value: string, fieldName: string): string {
   return trimmed;
 }
 
-function mapProfile(row: ProfileRow): MemberProfile {
+function mapProfile(document: ProfileDocument): MemberProfile {
   return {
-    userId: row.user_id,
-    about: row.about,
-    writingInterests: row.writing_interests,
-    preferredGenres: row.preferred_genres,
-    favouriteWorks: row.favourite_works,
-    contestsWon: row.contests_won,
-    aboutManuallyEdited: row.about_manually_edited === 1,
-    introductionMessageId: row.introduction_message_id,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
+    userId: document.userId,
+    about: document.about,
+    writingInterests: document.writingInterests,
+    preferredGenres: document.preferredGenres,
+    favouriteWorks: document.favouriteWorks,
+    contestsWon: document.contestsWon,
+    aboutManuallyEdited: document.aboutManuallyEdited,
+    introductionMessageId: document.introductionMessageId,
+    createdAt: document.createdAt,
+    updatedAt: document.updatedAt,
   };
 }
 
+function isDuplicateKeyError(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === 11000;
+}
+
 export class ProfileDatabase {
-  private readonly database: DatabaseSync;
+  private readonly profiles: Collection<ProfileDocument>;
+  private readonly pointsLedger: Collection<SPointsLedgerDocument>;
+  private readonly polls: Collection<PollDocument>;
+  private readonly pollVotes: Collection<PollVoteDocument>;
+  private readonly buttonActions: Collection<ButtonActionDocument>;
+  private readonly buttonProgress: Collection<ButtonProgressDocument>;
 
-  public constructor(databasePath: string = DEFAULT_DATABASE_PATH) {
-    mkdirSync(dirname(databasePath), { recursive: true });
-    this.database = new DatabaseSync(databasePath);
-    this.database.exec(`
-      CREATE TABLE IF NOT EXISTS member_profiles (
-        user_id TEXT PRIMARY KEY NOT NULL,
-        about TEXT NOT NULL DEFAULT '',
-        writing_interests TEXT NOT NULL DEFAULT '',
-        preferred_genres TEXT NOT NULL DEFAULT '',
-        favourite_works TEXT NOT NULL DEFAULT '',
-        contests_won INTEGER NOT NULL DEFAULT 0 CHECK (contests_won BETWEEN 0 AND 2147483647),
-        about_manually_edited INTEGER NOT NULL DEFAULT 0,
-        literary_tag TEXT NOT NULL DEFAULT 'UNCLASSIFIED',
-        introduction_message_id TEXT,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      ) STRICT
-    `);
-
-    const columns = this.database
-      .prepare("PRAGMA table_info(member_profiles)")
-      .all() as Array<{ name: string }>;
-    const columnNames = new Set(columns.map((column) => column.name));
-
-    if (!columnNames.has("writing_interests")) {
-      this.database.exec(
-        "ALTER TABLE member_profiles ADD COLUMN writing_interests TEXT NOT NULL DEFAULT ''",
-      );
-    }
-
-    if (!columnNames.has("preferred_genres")) {
-      this.database.exec(
-        "ALTER TABLE member_profiles ADD COLUMN preferred_genres TEXT NOT NULL DEFAULT ''",
-      );
-    }
-
-    if (!columnNames.has("favourite_works")) {
-      this.database.exec(
-        "ALTER TABLE member_profiles ADD COLUMN favourite_works TEXT NOT NULL DEFAULT ''",
-      );
-    }
-
-    if (!columnNames.has("contests_won")) {
-      this.database.exec(
-        "ALTER TABLE member_profiles ADD COLUMN contests_won INTEGER NOT NULL DEFAULT 0 CHECK (contests_won BETWEEN 0 AND 2147483647)",
-      );
-    }
-
-    if (!columnNames.has("about_manually_edited")) {
-      this.database.exec(
-        "ALTER TABLE member_profiles ADD COLUMN about_manually_edited INTEGER NOT NULL DEFAULT 0",
-      );
-    }
-
-    if (!columnNames.has("literary_tag")) {
-      this.database.exec(
-        "ALTER TABLE member_profiles ADD COLUMN literary_tag TEXT NOT NULL DEFAULT 'UNCLASSIFIED'",
-      );
-    }
-
-    if (!columnNames.has("introduction_message_id")) {
-      this.database.exec(
-        "ALTER TABLE member_profiles ADD COLUMN introduction_message_id TEXT",
-      );
-    }
-
-    this.database.exec(`
-      CREATE TABLE IF NOT EXISTS s_points_ledger (
-        id INTEGER PRIMARY KEY,
-        member_id TEXT NOT NULL,
-        points INTEGER NOT NULL CHECK (points > 0),
-        reward_type TEXT NOT NULL,
-        exchange_id TEXT NOT NULL,
-        administrator_id TEXT NOT NULL DEFAULT '',
-        reason TEXT NOT NULL DEFAULT '',
-        awarded_at TEXT NOT NULL,
-        UNIQUE (member_id, exchange_id, reward_type)
-      ) STRICT
-    `);
-    const ledgerColumns = this.database
-      .prepare("PRAGMA table_info(s_points_ledger)")
-      .all() as Array<{ name: string }>;
-    const ledgerColumnNames = new Set(ledgerColumns.map((column) => column.name));
-    if (!ledgerColumnNames.has("administrator_id")) {
-      this.database.exec(
-        "ALTER TABLE s_points_ledger ADD COLUMN administrator_id TEXT NOT NULL DEFAULT ''",
-      );
-    }
-    if (!ledgerColumnNames.has("reason")) {
-      this.database.exec(
-        "ALTER TABLE s_points_ledger ADD COLUMN reason TEXT NOT NULL DEFAULT ''",
-      );
-    }
-
-    this.database.exec(`
-      CREATE TABLE IF NOT EXISTS embed_polls (
-        poll_id TEXT PRIMARY KEY NOT NULL,
-        yes_label TEXT NOT NULL,
-        no_label TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      ) STRICT;
-
-      CREATE TABLE IF NOT EXISTS embed_poll_votes (
-        poll_id TEXT NOT NULL,
-        member_id TEXT NOT NULL,
-        choice TEXT NOT NULL CHECK (choice IN ('yes', 'no')),
-        PRIMARY KEY (poll_id, member_id)
-      ) STRICT
-    `);
-
-    this.database.exec(`
-      CREATE TABLE IF NOT EXISTS button_actions (
-        action_id TEXT PRIMARY KEY NOT NULL,
-        action_type TEXT NOT NULL CHECK (action_type IN (
-          'style', 'role', 'verify', 'reply', 'confirm', 'next_public', 'next_private'
-        )),
-        role_id TEXT,
-        response_text TEXT,
-        next_messages TEXT,
-        created_at TEXT NOT NULL
-      ) STRICT;
-
-      CREATE TABLE IF NOT EXISTS button_action_progress (
-        action_id TEXT NOT NULL,
-        member_id TEXT NOT NULL,
-        next_index INTEGER NOT NULL CHECK (next_index >= 0),
-        PRIMARY KEY (action_id, member_id)
-      ) STRICT
-    `);
+  public constructor(database: Db, private readonly client?: MongoClient) {
+    this.profiles = database.collection<ProfileDocument>("member_profiles");
+    this.pointsLedger = database.collection<SPointsLedgerDocument>("s_points_ledger");
+    this.polls = database.collection<PollDocument>("embed_polls");
+    this.pollVotes = database.collection<PollVoteDocument>("embed_poll_votes");
+    this.buttonActions = database.collection<ButtonActionDocument>("button_actions");
+    this.buttonProgress = database.collection<ButtonProgressDocument>(
+      "button_action_progress",
+    );
   }
 
-  public createProfile(userId: string): MemberProfile {
+  public static async connect(uri: string, databaseName: string): Promise<ProfileDatabase> {
+    if (!uri.trim() || !databaseName.trim()) {
+      throw new Error("MongoDB connection URI and database name are required.");
+    }
+
+    const client = new MongoClient(uri);
+    try {
+      await client.connect();
+      const database = new ProfileDatabase(client.db(databaseName), client);
+      await database.createIndexes();
+      return database;
+    } catch (error: unknown) {
+      await client.close();
+      throw error;
+    }
+  }
+
+  private async createIndexes(): Promise<void> {
+    await Promise.all([
+      this.profiles.createIndex({ userId: 1 }, { unique: true }),
+      this.pointsLedger.createIndex(
+        { memberId: 1, exchangeId: 1, rewardType: 1 },
+        { unique: true },
+      ),
+      this.polls.createIndex({ pollId: 1 }, { unique: true }),
+      this.pollVotes.createIndex(
+        { pollId: 1, memberId: 1 },
+        { unique: true },
+      ),
+      this.buttonActions.createIndex({ actionId: 1 }, { unique: true }),
+      this.buttonProgress.createIndex(
+        { actionId: 1, memberId: 1 },
+        { unique: true },
+      ),
+    ]);
+  }
+
+  public async createProfile(userId: string): Promise<MemberProfile> {
     const now = new Date().toISOString();
-    this.database
-      .prepare(
-        `INSERT INTO member_profiles
-          (user_id, about, writing_interests, preferred_genres, favourite_works, contests_won,
-           about_manually_edited, literary_tag,
-           introduction_message_id, created_at, updated_at)
-          VALUES (?, '', '', '', '', 0, 0, 'UNCLASSIFIED', NULL, ?, ?)`,
-      )
-      .run(userId, now, now);
-
-    return this.getProfile(userId)!;
+    const document: ProfileDocument = {
+      userId,
+      about: "",
+      writingInterests: "",
+      preferredGenres: "",
+      favouriteWorks: "",
+      contestsWon: 0,
+      aboutManuallyEdited: false,
+      introductionMessageId: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await this.profiles.insertOne(document);
+    return mapProfile(document);
   }
 
-  public getProfile(userId: string): MemberProfile | null {
-    const row = this.database
-      .prepare(
-        `SELECT user_id, about, writing_interests, preferred_genres, favourite_works,
-                contests_won,
-                about_manually_edited,
-                literary_tag, introduction_message_id, created_at, updated_at
-         FROM member_profiles
-         WHERE user_id = ?`,
-      )
-      .get(userId) as ProfileRow | undefined;
-
-    return row ? mapProfile(row) : null;
+  public async getProfile(userId: string): Promise<MemberProfile | null> {
+    const document = await this.profiles.findOne({ userId });
+    return document ? mapProfile(document) : null;
   }
 
-  public getOrCreateProfile(userId: string): MemberProfile {
-    const existing = this.getProfile(userId);
-    return existing ?? this.createProfile(userId);
+  public async getOrCreateProfile(userId: string): Promise<MemberProfile> {
+    const now = new Date().toISOString();
+    const document = await this.profiles.findOneAndUpdate(
+      { userId },
+      {
+        $setOnInsert: {
+          userId,
+          about: "",
+          writingInterests: "",
+          preferredGenres: "",
+          favouriteWorks: "",
+          contestsWon: 0,
+          aboutManuallyEdited: false,
+          introductionMessageId: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      },
+      { upsert: true, returnDocument: "after" },
+    );
+    if (!document) {
+      throw new Error("Could not retrieve the member profile.");
+    }
+    return mapProfile(document);
   }
 
-  public updateAbout(userId: string, about: string): MemberProfile {
+  public async updateAbout(userId: string, about: string): Promise<MemberProfile> {
     const validatedAbout = validateAbout(about);
-    const now = new Date().toISOString();
-    const result = this.database
-      .prepare(
-        `UPDATE member_profiles
-         SET about = ?, about_manually_edited = 1, updated_at = ?
-         WHERE user_id = ?`,
-      )
-      .run(validatedAbout, now, userId);
-
-    if (result.changes === 0) {
-      throw new Error("Cannot update a profile that does not exist.");
-    }
-
-    return this.getProfile(userId)!;
+    return this.updateProfile(userId, {
+      about: validatedAbout,
+      aboutManuallyEdited: true,
+    });
   }
 
-  public updateWritingInterests(userId: string, interests: string): MemberProfile {
-    return this.updateField(
-      userId,
-      "writing_interests",
-      validateProfileField(interests, "Writing interests"),
-    );
+  public async updateWritingInterests(
+    userId: string,
+    interests: string,
+  ): Promise<MemberProfile> {
+    return this.updateProfile(userId, {
+      writingInterests: validateProfileField(interests, "Writing interests"),
+    });
   }
 
-  public updatePreferredGenres(userId: string, genres: string): MemberProfile {
-    return this.updateField(
-      userId,
-      "preferred_genres",
-      validateProfileField(genres, "Preferred genres"),
-    );
+  public async updatePreferredGenres(
+    userId: string,
+    genres: string,
+  ): Promise<MemberProfile> {
+    return this.updateProfile(userId, {
+      preferredGenres: validateProfileField(genres, "Preferred genres"),
+    });
   }
 
-  public addContestsWon(userId: string, amount: number): MemberProfile {
+  public async addContestsWon(
+    userId: string,
+    amount: number,
+  ): Promise<MemberProfile> {
     if (
       !Number.isSafeInteger(amount) ||
       amount <= 0 ||
@@ -350,113 +314,97 @@ export class ProfileDatabase {
     }
 
     const now = new Date().toISOString();
-    const result = this.database
-      .prepare(
-        `UPDATE member_profiles
-         SET contests_won = contests_won + ?, updated_at = ?
-         WHERE user_id = ? AND contests_won <= ?`,
-      )
-      .run(amount, now, userId, MAX_CONTESTS_WON - amount);
+    const document = await this.profiles.findOneAndUpdate(
+      { userId, contestsWon: { $lte: MAX_CONTESTS_WON - amount } },
+      { $inc: { contestsWon: amount }, $set: { updatedAt: now } },
+      { returnDocument: "after" },
+    );
 
-    if (result.changes === 0) {
-      if (!this.getProfile(userId)) {
+    if (!document) {
+      if (!(await this.profiles.findOne({ userId }, { projection: { _id: 1 } }))) {
         throw new Error("Cannot update a profile that does not exist.");
       }
       throw new ProfileFieldValidationError(
         `Contest wins cannot exceed ${MAX_CONTESTS_WON}.`,
       );
     }
-
-    return this.getProfile(userId)!;
+    return mapProfile(document);
   }
 
-  public createEmbedPoll(
+  public async createEmbedPoll(
     pollId: string,
     yesLabel: string,
     noLabel: string,
-  ): void {
+  ): Promise<void> {
     if (!pollId.trim() || !yesLabel.trim() || !noLabel.trim()) {
       throw new Error("A poll ID and both poll labels are required.");
     }
 
-    this.database
-      .prepare(
-        `INSERT INTO embed_polls (poll_id, yes_label, no_label, created_at)
-         VALUES (?, ?, ?, ?)`,
-      )
-      .run(pollId, yesLabel, noLabel, new Date().toISOString());
+    await this.polls.insertOne({
+      pollId,
+      yesLabel,
+      noLabel,
+      createdAt: new Date().toISOString(),
+    });
   }
 
-  public deleteEmbedPoll(pollId: string): void {
-    this.database.exec("BEGIN IMMEDIATE");
-    try {
-      this.database.prepare("DELETE FROM embed_poll_votes WHERE poll_id = ?").run(pollId);
-      this.database.prepare("DELETE FROM embed_polls WHERE poll_id = ?").run(pollId);
-      this.database.exec("COMMIT");
-    } catch (error: unknown) {
-      this.database.exec("ROLLBACK");
-      throw error;
-    }
+  public async deleteEmbedPoll(pollId: string): Promise<void> {
+    await Promise.all([
+      this.pollVotes.deleteMany({ pollId }),
+      this.polls.deleteOne({ pollId }),
+    ]);
   }
 
-  public recordEmbedPollVote(
+  public async recordEmbedPollVote(
     pollId: string,
     memberId: string,
     choice: EmbedPollChoice,
-  ): EmbedPollResult {
+  ): Promise<EmbedPollResult> {
     if (!pollId.trim() || !memberId.trim() || (choice !== "yes" && choice !== "no")) {
       throw new Error("A valid poll, member, and vote are required.");
     }
 
-    this.database.exec("BEGIN IMMEDIATE");
-    try {
-      const poll = this.database
-        .prepare("SELECT yes_label, no_label FROM embed_polls WHERE poll_id = ?")
-        .get(pollId) as { yes_label: string; no_label: string } | undefined;
-      if (!poll) {
-        throw new Error("This poll is no longer available.");
-      }
-
-      const previous = this.database
-        .prepare("SELECT choice FROM embed_poll_votes WHERE poll_id = ? AND member_id = ?")
-        .get(pollId, memberId) as { choice: EmbedPollChoice } | undefined;
-      const changed = previous?.choice !== choice;
-      if (changed) {
-        this.database
-          .prepare(
-            `INSERT INTO embed_poll_votes (poll_id, member_id, choice)
-             VALUES (?, ?, ?)
-             ON CONFLICT (poll_id, member_id) DO UPDATE SET choice = excluded.choice`,
-          )
-          .run(pollId, memberId, choice);
-      }
-
-      const counts = this.database
-        .prepare(
-          `SELECT
-             SUM(CASE WHEN choice = 'yes' THEN 1 ELSE 0 END) AS yes,
-             SUM(CASE WHEN choice = 'no' THEN 1 ELSE 0 END) AS no
-           FROM embed_poll_votes
-           WHERE poll_id = ?`,
-        )
-        .get(pollId) as { yes: number | null; no: number | null };
-      this.database.exec("COMMIT");
-
-      return {
-        yesLabel: poll.yes_label,
-        noLabel: poll.no_label,
-        yes: Number(counts.yes ?? 0),
-        no: Number(counts.no ?? 0),
-        changed,
-        previousChoice: previous?.choice ?? null,
-      };
-    } catch (error: unknown) {
-      this.database.exec("ROLLBACK");
-      throw error;
+    const poll = await this.polls.findOne({ pollId });
+    if (!poll) {
+      throw new Error("This poll is no longer available.");
     }
+
+    let previous: WithId<PollVoteDocument> | null;
+    try {
+      previous = await this.pollVotes.findOneAndUpdate(
+        { pollId, memberId },
+        { $set: { pollId, memberId, choice } },
+        { upsert: true, returnDocument: "before" },
+      );
+    } catch (error: unknown) {
+      if (!isDuplicateKeyError(error)) {
+        throw error;
+      }
+      previous = await this.pollVotes.findOneAndUpdate(
+        { pollId, memberId },
+        { $set: { choice } },
+        { returnDocument: "before" },
+      );
+    }
+
+    const [yes, no] = await Promise.all([
+      this.pollVotes.countDocuments({ pollId, choice: "yes" }),
+      this.pollVotes.countDocuments({ pollId, choice: "no" }),
+    ]);
+
+    return {
+      yesLabel: poll.yesLabel,
+      noLabel: poll.noLabel,
+      yes,
+      no,
+      changed: previous?.choice !== choice,
+      previousChoice: previous?.choice ?? null,
+    };
   }
 
-  public createButtonActions(actions: readonly ButtonActionDefinition[]): void {
+  public async createButtonActions(
+    actions: readonly ButtonActionDefinition[],
+  ): Promise<void> {
     if (actions.length === 0) {
       return;
     }
@@ -484,134 +432,110 @@ export class ProfileDatabase {
       }
     }
 
-    this.database.exec("BEGIN IMMEDIATE");
+    const createdAt = new Date().toISOString();
+    const insertedActionIds: string[] = [];
     try {
-      const insert = this.database.prepare(
-        `INSERT INTO button_actions
-          (action_id, action_type, role_id, response_text, next_messages, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-      );
-      const createdAt = new Date().toISOString();
       for (const action of actions) {
-        insert.run(
-          action.actionId,
-          action.actionType,
-          action.roleId ?? null,
-          action.responseText ?? null,
-          action.nextMessages ? JSON.stringify(action.nextMessages) : null,
+        await this.buttonActions.insertOne({
+          actionId: action.actionId,
+          actionType: action.actionType,
+          roleId: action.roleId ?? null,
+          responseText: action.responseText ?? null,
+          nextMessages: action.nextMessages ?? [],
           createdAt,
-        );
+        });
+        insertedActionIds.push(action.actionId);
       }
-      this.database.exec("COMMIT");
     } catch (error: unknown) {
-      this.database.exec("ROLLBACK");
+      if (insertedActionIds.length > 0) {
+        try {
+          await this.buttonActions.deleteMany({
+            actionId: { $in: insertedActionIds },
+          });
+        } catch (cleanupError: unknown) {
+          throw new AggregateError(
+            [error, cleanupError],
+            "Could not create button actions or roll back the partial insert.",
+          );
+        }
+      }
       throw error;
     }
   }
 
-  public getButtonAction(actionId: string): StoredButtonAction | null {
-    const row = this.database
-      .prepare(
-        `SELECT action_id, action_type, role_id, response_text, next_messages
-         FROM button_actions
-         WHERE action_id = ?`,
-      )
-      .get(actionId) as {
-        action_id: string;
-        action_type: ButtonActionType;
-        role_id: string | null;
-        response_text: string | null;
-        next_messages: string | null;
-      } | undefined;
-
-    if (!row) {
+  public async getButtonAction(actionId: string): Promise<StoredButtonAction | null> {
+    const document = await this.buttonActions.findOne({ actionId });
+    if (!document) {
       return null;
     }
-
     return {
-      actionId: row.action_id,
-      actionType: row.action_type,
-      roleId: row.role_id,
-      responseText: row.response_text,
-      nextMessages: parseButtonMessages(row.next_messages),
+      actionId: document.actionId,
+      actionType: document.actionType,
+      roleId: document.roleId,
+      responseText: document.responseText,
+      nextMessages: document.nextMessages,
     };
   }
 
-  public advanceButtonSequence(actionId: string, memberId: string): string | null {
+  public async advanceButtonSequence(
+    actionId: string,
+    memberId: string,
+  ): Promise<string | null> {
     if (!actionId.trim() || !memberId.trim()) {
       throw new Error("A button action and member are required.");
     }
 
-    this.database.exec("BEGIN IMMEDIATE");
-    try {
-      const action = this.getButtonAction(actionId);
-      if (
-        !action ||
-        (action.actionType !== "next_public" && action.actionType !== "next_private")
-      ) {
-        throw new Error("This next-response button is no longer available.");
-      }
-
-      const row = this.database
-        .prepare(
-          `SELECT next_index FROM button_action_progress
-           WHERE action_id = ? AND member_id = ?`,
-        )
-        .get(actionId, memberId) as { next_index: number } | undefined;
-      const nextIndex = row?.next_index ?? 0;
-      if (nextIndex >= action.nextMessages.length) {
-        this.database.exec("COMMIT");
-        return null;
-      }
-
-      if (row) {
-        this.database
-          .prepare(
-            `UPDATE button_action_progress SET next_index = ?
-             WHERE action_id = ? AND member_id = ?`,
-          )
-          .run(nextIndex + 1, actionId, memberId);
-      } else {
-        this.database
-          .prepare(
-            `INSERT INTO button_action_progress (action_id, member_id, next_index)
-             VALUES (?, ?, ?)`,
-          )
-          .run(actionId, memberId, 1);
-      }
-      this.database.exec("COMMIT");
-      return action.nextMessages[nextIndex] ?? null;
-    } catch (error: unknown) {
-      this.database.exec("ROLLBACK");
-      throw error;
+    const action = await this.getButtonAction(actionId);
+    if (
+      !action ||
+      (action.actionType !== "next_public" && action.actionType !== "next_private")
+    ) {
+      throw new Error("This next-response button is no longer available.");
     }
+
+    const filter = {
+      actionId,
+      memberId,
+      nextIndex: { $lt: action.nextMessages.length },
+    };
+    const progress = await this.buttonProgress.findOneAndUpdate(
+      filter,
+      { $inc: { nextIndex: 1 } },
+      { returnDocument: "before" },
+    );
+    if (progress) {
+      return action.nextMessages[progress.nextIndex] ?? null;
+    }
+
+    try {
+      await this.buttonProgress.insertOne({ actionId, memberId, nextIndex: 1 });
+      return action.nextMessages[0] ?? null;
+    } catch (error: unknown) {
+      if (!isDuplicateKeyError(error)) {
+        throw error;
+      }
+    }
+
+    const retry = await this.buttonProgress.findOneAndUpdate(
+      filter,
+      { $inc: { nextIndex: 1 } },
+      { returnDocument: "before" },
+    );
+    return retry ? action.nextMessages[retry.nextIndex] ?? null : null;
   }
 
-  public deleteButtonActions(actionIds: readonly string[]): void {
+  public async deleteButtonActions(actionIds: readonly string[]): Promise<void> {
     if (actionIds.length === 0) {
       return;
     }
 
-    this.database.exec("BEGIN IMMEDIATE");
-    try {
-      const deleteProgress = this.database.prepare(
-        "DELETE FROM button_action_progress WHERE action_id = ?",
-      );
-      const deleteAction = this.database.prepare(
-        "DELETE FROM button_actions WHERE action_id = ?",
-      );
-      for (const actionId of actionIds) {
-        deleteProgress.run(actionId);
-        deleteAction.run(actionId);
-      }
-      this.database.exec("COMMIT");
-    } catch (error: unknown) {
-      this.database.exec("ROLLBACK");
-      throw error;
-    }
+    await Promise.all([
+      this.buttonProgress.deleteMany({ actionId: { $in: actionIds } }),
+      this.buttonActions.deleteMany({ actionId: { $in: actionIds } }),
+    ]);
   }
 
-  public updateFromIntroduction(
+  public async updateFromIntroduction(
     userId: string,
     about: string | null,
     introductionMessageId: string,
@@ -619,112 +543,121 @@ export class ProfileDatabase {
     writingInterests: string | null = null,
     preferredGenres: string | null = null,
     favouriteWorks: string | null = null,
-  ): MemberProfile {
+  ): Promise<MemberProfile> {
     const validatedAbout = about === null ? "" : validateAbout(about);
-    const now = new Date().toISOString();
-    const result = this.database
-      .prepare(
-        `UPDATE member_profiles
-         SET about = CASE WHEN ? OR about_manually_edited = 1 THEN about ELSE ? END,
-             writing_interests = CASE
-               WHEN writing_interests <> '' OR ? IS NULL THEN writing_interests
-               ELSE ? END,
-             preferred_genres = CASE
-               WHEN preferred_genres <> '' OR ? IS NULL THEN preferred_genres
-               ELSE ? END,
-             favourite_works = CASE
-               WHEN favourite_works <> '' OR ? IS NULL THEN favourite_works
-               ELSE ? END,
-             introduction_message_id = ?, updated_at = ?
-         WHERE user_id = ?`,
-      )
-      .run(
-        preserveAbout ? 1 : 0,
-        validatedAbout,
-        writingInterests,
-        writingInterests,
-        preferredGenres,
-        preferredGenres,
-        favouriteWorks,
-        favouriteWorks,
-        introductionMessageId,
-        now,
-        userId,
-      );
-
-    if (result.changes === 0) {
+    const existing = await this.profiles.findOne({ userId });
+    if (!existing) {
       throw new Error("Cannot update a profile that does not exist.");
     }
 
-    return this.getProfile(userId)!;
-  }
-
-  private updateField(
-    userId: string,
-    field: "about" | "writing_interests" | "preferred_genres",
-    value: string,
-  ): MemberProfile {
     const now = new Date().toISOString();
-    const result = this.database
-      .prepare(
-        `UPDATE member_profiles SET ${field} = ?, updated_at = ?
-         WHERE user_id = ?`,
-      )
-      .run(value, now, userId);
+    const changes: Partial<ProfileDocument> = {
+      introductionMessageId,
+      updatedAt: now,
+    };
+    if (!preserveAbout && !existing.aboutManuallyEdited) {
+      changes.about = validatedAbout;
+    }
+    if (!existing.writingInterests && writingInterests !== null) {
+      changes.writingInterests = writingInterests;
+    }
+    if (!existing.preferredGenres && preferredGenres !== null) {
+      changes.preferredGenres = preferredGenres;
+    }
+    if (!existing.favouriteWorks && favouriteWorks !== null) {
+      changes.favouriteWorks = favouriteWorks;
+    }
 
-    if (result.changes === 0) {
+    const updated = await this.profiles.findOneAndUpdate(
+      { userId },
+      { $set: changes },
+      { returnDocument: "after" },
+    );
+    if (!updated) {
       throw new Error("Cannot update a profile that does not exist.");
     }
-
-    return this.getProfile(userId)!;
+    return mapProfile(updated);
   }
 
-    public getSPoints(userId: string): number {
-      const row = this.database
-        .prepare("SELECT COALESCE(SUM(points), 0) AS total FROM s_points_ledger WHERE member_id = ?")
-        .get(userId) as { total: number };
-      return row.total;
+  public async getSPoints(userId: string): Promise<number> {
+    const [result] = await this.pointsLedger
+      .aggregate<{ total: number }>([
+        { $match: { memberId: userId } },
+        { $group: { _id: null, total: { $sum: "$points" } } },
+      ])
+      .toArray();
+    return result?.total ?? 0;
+  }
+
+  public async awardApprovedFeedbackExchange(
+    exchangeId: string,
+    providerId: string,
+    recipientId: string,
+  ): Promise<void> {
+    if (!exchangeId.trim()) {
+      throw new Error("An approved feedback exchange must have an ID.");
+    }
+    if (!providerId.trim() || !recipientId.trim()) {
+      throw new Error("Feedback participants must have IDs.");
+    }
+    if (providerId === recipientId) {
+      throw new Error("Feedback provider and recipient must be different members.");
     }
 
-    public awardApprovedFeedbackExchange(
-      exchangeId: string,
-      providerId: string,
-      recipientId: string,
-    ): void {
-      if (!exchangeId.trim()) {
-        throw new Error("An approved feedback exchange must have an ID.");
-      }
-      if (!providerId.trim() || !recipientId.trim()) {
-        throw new Error("Feedback participants must have IDs.");
-      }
-      if (providerId === recipientId) {
-        throw new Error("Feedback provider and recipient must be different members.");
-      }
+    const awardedAt = new Date().toISOString();
+    await this.pointsLedger.bulkWrite([
+      {
+        updateOne: {
+          filter: {
+            memberId: providerId,
+            exchangeId,
+            rewardType: "APPROVED_FEEDBACK_PROVIDER",
+          },
+          update: {
+            $setOnInsert: {
+              memberId: providerId,
+              points: 3,
+              rewardType: "APPROVED_FEEDBACK_PROVIDER",
+              exchangeId,
+              administratorId: "",
+              reason: "",
+              awardedAt,
+            },
+          },
+          upsert: true,
+        },
+      },
+      {
+        updateOne: {
+          filter: {
+            memberId: recipientId,
+            exchangeId,
+            rewardType: "APPROVED_FEEDBACK_RECIPIENT",
+          },
+          update: {
+            $setOnInsert: {
+              memberId: recipientId,
+              points: 1,
+              rewardType: "APPROVED_FEEDBACK_RECIPIENT",
+              exchangeId,
+              administratorId: "",
+              reason: "",
+              awardedAt,
+            },
+          },
+          upsert: true,
+        },
+      },
+    ]);
+  }
 
-      const awardedAt = new Date().toISOString();
-      this.database.exec("BEGIN IMMEDIATE");
-      try {
-        const award = this.database.prepare(
-          `INSERT OR IGNORE INTO s_points_ledger
-            (member_id, points, reward_type, exchange_id, administrator_id, reason, awarded_at)
-           VALUES (?, ?, ?, ?, '', '', ?)`,
-        );
-        award.run(providerId, 3, "APPROVED_FEEDBACK_PROVIDER", exchangeId, awardedAt);
-        award.run(recipientId, 1, "APPROVED_FEEDBACK_RECIPIENT", exchangeId, awardedAt);
-        this.database.exec("COMMIT");
-      } catch (error: unknown) {
-        this.database.exec("ROLLBACK");
-        throw error;
-      }
-    }
-
-  public awardManualPoints(
+  public async awardManualPoints(
     memberId: string,
     amount: number,
     administratorId: string,
     reason: string,
     transactionId: string,
-  ): number {
+  ): Promise<number> {
     if (!memberId.trim() || !administratorId.trim()) {
       throw new Error("A member and administrator are required.");
     }
@@ -739,31 +672,42 @@ export class ProfileDatabase {
       throw new Error("A unique transaction ID is required.");
     }
 
-    const awardedAt = new Date().toISOString();
-    this.database.exec("BEGIN IMMEDIATE");
     try {
-      const result = this.database
-        .prepare(
-          `INSERT OR IGNORE INTO s_points_ledger
-            (member_id, points, reward_type, exchange_id, administrator_id, reason, awarded_at)
-           VALUES (?, ?, 'MANUAL_AWARD', ?, ?, ?, ?)`,
-        )
-        .run(memberId, amount, transactionId, administratorId, trimmedReason, awardedAt);
-
-      if (result.changes === 0) {
+      await this.pointsLedger.insertOne({
+        memberId,
+        points: amount,
+        rewardType: "MANUAL_AWARD",
+        exchangeId: transactionId,
+        administratorId,
+        reason: trimmedReason,
+        awardedAt: new Date().toISOString(),
+      });
+    } catch (error: unknown) {
+      if (isDuplicateKeyError(error)) {
         throw new Error("This S Points award has already been processed.");
       }
-
-      this.database.exec("COMMIT");
-    } catch (error: unknown) {
-      this.database.exec("ROLLBACK");
       throw error;
     }
 
     return this.getSPoints(memberId);
   }
 
-  public close(): void {
-    this.database.close();
+  public async close(): Promise<void> {
+    await this.client?.close();
+  }
+
+  private async updateProfile(
+    userId: string,
+    changes: Partial<ProfileDocument>,
+  ): Promise<MemberProfile> {
+    const updated = await this.profiles.findOneAndUpdate(
+      { userId },
+      { $set: { ...changes, updatedAt: new Date().toISOString() } },
+      { returnDocument: "after" },
+    );
+    if (!updated) {
+      throw new Error("Cannot update a profile that does not exist.");
+    }
+    return mapProfile(updated);
   }
 }

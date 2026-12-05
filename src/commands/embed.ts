@@ -634,7 +634,7 @@ export async function handleEmbedButton(
       ? session.draft.publishedButtons
       : null;
     if (poll) {
-      database.createEmbedPoll(poll.pollId, poll.yesLabel, poll.noLabel);
+      await database.createEmbedPoll(poll.pollId, poll.yesLabel, poll.noLabel);
     }
 
     try {
@@ -644,7 +644,7 @@ export async function handleEmbedButton(
       });
     } catch (error: unknown) {
       if (poll) {
-        database.deleteEmbedPoll(poll.pollId);
+        await database.deleteEmbedPoll(poll.pollId);
       }
       throw error;
     }
@@ -687,9 +687,9 @@ export async function handleEmbedPollButton(
   }
 
   await interaction.deferUpdate();
-  let result: ReturnType<ProfileDatabase["recordEmbedPollVote"]>;
+  let result: Awaited<ReturnType<ProfileDatabase["recordEmbedPollVote"]>>;
   try {
-    result = database.recordEmbedPollVote(
+    result = await database.recordEmbedPollVote(
       pollId,
       interaction.user.id,
       choice,

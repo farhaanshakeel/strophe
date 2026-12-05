@@ -1,5 +1,5 @@
 import { REST, Routes } from "discord.js";
-import { loadConfig } from "./config";
+import { loadDiscordConfig } from "./config";
 import { pingCommand } from "./commands/ping";
 import { profileCommand } from "./commands/profile";
 import { embedCommand } from "./commands/embed";
@@ -10,7 +10,7 @@ import { buttonCommand } from "./commands/buttons";
 import { forumPostCommand } from "./commands/forum-post";
 
 async function registerCommands(): Promise<void> {
-  const config = loadConfig();
+  const config = loadDiscordConfig();
   const rest = new REST({ version: "10" }).setToken(config.token);
 
   await rest.put(
