@@ -4,6 +4,7 @@ import {
   Events,
   GatewayIntentBits,
 } from "discord.js";
+import { createServer } from "node:http";
 import { createChatActivityHandler } from "./chat-activity";
 import { loadConfig } from "./config";
 import { ProfileDatabase } from "./database";
@@ -24,10 +25,42 @@ import { executeButtons, handleButtonAction } from "./commands/buttons";
 
 async function start(): Promise<void> {
   const config = loadConfig();
-  const database = await ProfileDatabase.connect(
-    config.mongodbUri,
-    config.mongodbDatabase,
-  );
+  const server = createServer((request, response) => {
+    if (request.url === "/" || request.url === "/health") {
+      response.writeHead(200, { "Content-Type": "text/plain" });
+      response.end("OK");
+      return;
+    }
+
+    response.writeHead(404);
+    response.end("Not Found");
+  });
+  const port = Number(process.env.PORT) || 3000;
+  await new Promise<void>((resolve, reject) => {
+    const onError = (error: Error): void => reject(error);
+    server.once("error", onError);
+    server.listen(port, "0.0.0.0", () => {
+      server.off("error", onError);
+      resolve();
+    });
+  });
+  server.on("error", (error) => {
+    console.error(`Health server failed: ${error.message}`);
+  });
+  console.log(`Health server listening on port ${port}.`);
+
+  let database: ProfileDatabase;
+  try {
+    database = await ProfileDatabase.connect(
+      config.mongodbUri,
+      config.mongodbDatabase,
+    );
+  } catch (error: unknown) {
+    await new Promise<void>((resolve, reject) => {
+      server.close((closeError) => closeError ? reject(closeError) : resolve());
+    });
+    throw error;
+  }
   const client = new Client({
     intents: [
       GatewayIntentBits.Guilds,
@@ -111,7 +144,12 @@ async function start(): Promise<void> {
     shuttingDown = true;
     console.log(`Received ${signal}; shutting down.`);
     client.destroy();
-    await database.close();
+    await Promise.all([
+      new Promise<void>((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+      }),
+      database.close(),
+    ]);
   };
 
   process.once("SIGINT", () => {
@@ -124,7 +162,13 @@ async function start(): Promise<void> {
   try {
     await client.login(config.token);
   } catch (error: unknown) {
-    await database.close();
+    client.destroy();
+    await Promise.all([
+      new Promise<void>((resolve, reject) => {
+        server.close((closeError) => closeError ? reject(closeError) : resolve());
+      }),
+      database.close(),
+    ]);
     throw error;
   }
 }
