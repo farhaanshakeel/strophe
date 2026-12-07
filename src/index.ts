@@ -124,6 +124,25 @@ async function start(): Promise<void> {
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
       console.error(`Command handling failed: ${message}`);
+
+      if (interaction.isRepliable()) {
+        try {
+          const response = {
+            content: "Something went wrong while handling this interaction.",
+            ephemeral: true,
+          };
+          if (interaction.deferred || interaction.replied) {
+            await interaction.followUp(response);
+          } else {
+            await interaction.reply(response);
+          }
+        } catch (responseError: unknown) {
+          const detail = responseError instanceof Error
+            ? responseError.message
+            : String(responseError);
+          console.error(`Interaction error response failed: ${detail}`);
+        }
+      }
     }
   });
 

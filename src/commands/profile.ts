@@ -136,6 +136,7 @@ export async function executeProfile(
   database: ProfileDatabase,
 ): Promise<void> {
   const subcommand = interaction.options.getSubcommand();
+  await interaction.deferReply({ ephemeral: subcommand === "edit" });
 
   if (subcommand === "edit") {
     const profile = await database.getOrCreateProfile(interaction.user.id);
@@ -157,7 +158,7 @@ export async function executeProfile(
       }
     } catch (error: unknown) {
       if (error instanceof ProfileFieldValidationError) {
-        await interaction.reply({ content: error.message, ephemeral: true });
+        await interaction.editReply({ content: error.message });
         return;
       }
 
@@ -165,7 +166,7 @@ export async function executeProfile(
     }
 
     const member = await getGuildMember(interaction, interaction.user);
-    await interaction.reply({
+    await interaction.editReply({
         content: "Your profile was updated.",
         embeds: [
           createProfileEmbed(
@@ -176,7 +177,6 @@ export async function executeProfile(
             await database.getSPoints(updatedProfile.userId),
           ),
         ],
-        ephemeral: true,
     });
     return;
   }
@@ -186,7 +186,7 @@ export async function executeProfile(
   const member = await getGuildMember(interaction, selectedUser);
   const displayName = member?.displayName ?? selectedUser.displayName;
   const sPoints = await database.getSPoints(profile.userId);
-  await interaction.reply({
+  await interaction.editReply({
     embeds: [
       createProfileEmbed(
         profile,

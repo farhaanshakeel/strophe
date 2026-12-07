@@ -89,6 +89,7 @@ test("profile view applies the joined date override for Discord user ID", async 
     ...createUser("Target member"),
     id: "1313508881351053372",
   } as User;
+  let deferred = false;
   let replyPayload: {
     embeds?: Array<{ toJSON: () => { fields?: Array<{ name: string; value: string }> } }>;
   } | undefined;
@@ -107,7 +108,10 @@ test("profile view applies the joined date override for Discord user ID", async 
       getSubcommand: () => "view",
       getUser: () => user,
     },
-    reply: async (payload: typeof replyPayload) => {
+    deferReply: async () => {
+      deferred = true;
+    },
+    editReply: async (payload: typeof replyPayload) => {
       replyPayload = payload;
     },
   } as unknown as ChatInputCommandInteraction;
@@ -118,6 +122,7 @@ test("profile view applies the joined date override for Discord user ID", async 
 
   await executeProfile(interaction, database);
 
+  assert.equal(deferred, true);
   assert.equal(
     replyPayload?.embeds?.[0]?.toJSON().fields?.find(
       (field) => field.name === "Joined server",
@@ -162,6 +167,7 @@ test("profile view reply contains S Points and no literary tags", async () => {
   };
   let replyPayload: { content?: string; embeds?: Array<{ toJSON: () => { fields?: Array<{ name: string; value: string }> } }> } | undefined;
   const user = createUser("Target member");
+  let deferred = false;
   const interaction = {
     guild: null,
     user,
@@ -169,7 +175,10 @@ test("profile view reply contains S Points and no literary tags", async () => {
       getSubcommand: () => "view",
       getUser: () => user,
     },
-    reply: async (payload: typeof replyPayload) => {
+    deferReply: async () => {
+      deferred = true;
+    },
+    editReply: async (payload: typeof replyPayload) => {
       replyPayload = payload;
     },
   } as unknown as ChatInputCommandInteraction;
@@ -180,6 +189,7 @@ test("profile view reply contains S Points and no literary tags", async () => {
 
   await executeProfile(interaction, database);
 
+  assert.equal(deferred, true);
   assert.equal(replyPayload?.content, undefined);
   assert.equal(
     replyPayload?.embeds?.[0]?.toJSON().fields?.find((field) => field.name === "S Points")?.value,
@@ -205,6 +215,7 @@ test("profile edit confirmation is visible only to the editing member", async ()
     updatedAt: "2026-01-01T00:00:00.000Z",
   };
   const user = { ...createUser("Member"), id: "member-1" } as User;
+  let deferOptions: { ephemeral?: boolean } | undefined;
   let replyPayload: { content?: string; ephemeral?: boolean } | undefined;
   const interaction = {
     guild: null,
@@ -213,7 +224,10 @@ test("profile edit confirmation is visible only to the editing member", async ()
       getSubcommand: () => "edit",
       getString: (name: string) => name === "about" ? "Updated bio" : null,
     },
-    reply: async (payload: typeof replyPayload) => {
+    deferReply: async (options: typeof deferOptions) => {
+      deferOptions = options;
+    },
+    editReply: async (payload: typeof replyPayload) => {
       replyPayload = payload;
     },
   } as unknown as ChatInputCommandInteraction;
@@ -225,7 +239,7 @@ test("profile edit confirmation is visible only to the editing member", async ()
 
   await executeProfile(interaction, database);
 
+  assert.equal(deferOptions?.ephemeral, true);
   assert.equal(replyPayload?.content, "Your profile was updated.");
-  assert.equal(replyPayload?.ephemeral, true);
 });
 
