@@ -194,9 +194,12 @@ export class ProfileDatabase {
 
     const client = new MongoClient(uri);
     try {
+      console.log("Connecting to MongoDB...");
       await client.connect();
+      console.log("MongoDB connected; creating indexes...");
       const database = new ProfileDatabase(client.db(databaseName), client);
       await database.createIndexes();
+      console.log("MongoDB startup complete.");
       return database;
     } catch (error: unknown) {
       await client.close();

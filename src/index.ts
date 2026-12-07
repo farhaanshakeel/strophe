@@ -179,6 +179,7 @@ async function start(): Promise<void> {
   });
 
   try {
+    console.log("Connecting to Discord...");
     await client.login(config.token);
   } catch (error: unknown) {
     client.destroy();
