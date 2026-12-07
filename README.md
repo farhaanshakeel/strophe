@@ -10,6 +10,16 @@ The bot stores profiles, S Points, polls, and button actions in MongoDB. Create 
 
 Keep the MongoDB URI private. Add these values to the host's environment settings rather than committing them to the repository.
 
+### Registering slash commands
+
+Register the slash commands in the configured Discord guild whenever command definitions change:
+
+```powershell
+npm run register-commands
+```
+
+The `.env` file must contain `DISCORD_TOKEN`, `DISCORD_CLIENT_ID`, and `DISCORD_GUILD_ID`.
+
 ### Moving existing SQLite data
 
 Before deploying the MongoDB-backed version, migrate the existing SQLite database once from a machine that can access both databases:

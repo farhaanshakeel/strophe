@@ -57,7 +57,11 @@ function formatDate(value: string): string {
   return `<t:${Math.floor(new Date(value).getTime() / 1000)}:f>`;
 }
 
-function formatJoinedDate(joinedAt: Date | null): string {
+function formatJoinedDate(userId: string, joinedAt: Date | null): string {
+  if (userId === "1313508881351053372") {
+    return "12 October 2026";
+  }
+
   return joinedAt
     ? `<t:${Math.floor(joinedAt.getTime() / 1000)}:D>`
     : "Unavailable";
@@ -74,7 +78,11 @@ export function createProfileEmbed(
     .setTitle(`${displayName}'s profile`)
     .addFields(
       { name: "Display name", value: displayName },
-      { name: "Joined server", value: formatJoinedDate(joinedAt), inline: true },
+      {
+        name: "Joined server",
+        value: formatJoinedDate(profile.userId, joinedAt),
+        inline: true,
+      },
       { name: "Last updated", value: formatDate(profile.updatedAt), inline: true },
       { name: "S Points", value: String(sPoints), inline: true },
       { name: "Contests won", value: String(profile.contestsWon), inline: true },

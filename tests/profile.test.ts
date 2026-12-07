@@ -72,6 +72,60 @@ test("getDisplayName uses the fetched member display name", async () => {
   );
 });
 
+test("profile view applies the joined date override for Discord user ID", async () => {
+  const profile: MemberProfile = {
+    userId: "1313508881351053372",
+    about: "",
+    writingInterests: "",
+    preferredGenres: "",
+    favouriteWorks: "",
+    contestsWon: 0,
+    aboutManuallyEdited: false,
+    introductionMessageId: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  const user = {
+    ...createUser("Target member"),
+    id: "1313508881351053372",
+  } as User;
+  let replyPayload: {
+    embeds?: Array<{ toJSON: () => { fields?: Array<{ name: string; value: string }> } }>;
+  } | undefined;
+  const interaction = {
+    guild: {
+      members: {
+        fetch: async () => ({
+          displayName: "Target member",
+          joinedAt: new Date("2026-01-15T00:00:00.000Z"),
+          displayAvatarURL: () => "https://cdn.example/user-avatar.png",
+        }),
+      },
+    },
+    user,
+    options: {
+      getSubcommand: () => "view",
+      getUser: () => user,
+    },
+    reply: async (payload: typeof replyPayload) => {
+      replyPayload = payload;
+    },
+  } as unknown as ChatInputCommandInteraction;
+  const database = {
+    getOrCreateProfile: () => profile,
+    getSPoints: () => 0,
+  } as unknown as import("../src/database").ProfileDatabase;
+
+  await executeProfile(interaction, database);
+
+  assert.equal(
+    replyPayload?.embeds?.[0]?.toJSON().fields?.find(
+      (field) => field.name === "Joined server",
+    )?.value,
+    "12 October 2026",
+  );
+});
+
 test("uses the target member avatar as the profile thumbnail", () => {
   const profile: MemberProfile = {
     userId: "user-1",
