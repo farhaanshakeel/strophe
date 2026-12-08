@@ -87,6 +87,10 @@ async function start(): Promise<void> {
 
   client.on(Events.InteractionCreate, async (interaction) => {
     try {
+      if (interaction.isChatInputCommand()) {
+        console.log(`Received slash command /${interaction.commandName}.`);
+      }
+
       if (interaction.isButton() && interaction.customId.startsWith("button-action:")) {
         await handleButtonAction(interaction, database);
       } else if (interaction.isButton() && interaction.customId.startsWith("embed-poll:")) {
@@ -123,7 +127,10 @@ async function start(): Promise<void> {
       }
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
-      console.error(`Command handling failed: ${message}`);
+      const commandContext = interaction.isChatInputCommand()
+        ? ` for /${interaction.commandName}`
+        : "";
+      console.error(`Command handling failed${commandContext}: ${message}`);
 
       if (interaction.isRepliable()) {
         try {
