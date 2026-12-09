@@ -65,6 +65,7 @@ export async function executeContests(
     const message = error instanceof Error
       ? error.message
       : "The contest wins could not be added.";
+    console.error(`Contest wins command failed: ${message}`);
     await interaction.reply({ content: message, ephemeral: true });
   }
 }

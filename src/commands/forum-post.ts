@@ -80,6 +80,7 @@ export async function executeForumPost(
     });
   } catch (error: unknown) {
     const detail = error instanceof Error ? error.message : String(error);
+    console.error(`Forum post command failed to create a post: ${detail}`);
     await interaction.reply({
       content: `Could not create the forum post: ${detail}`,
       ephemeral: true,

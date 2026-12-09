@@ -1,8 +1,10 @@
 import {
   ActivityType,
+  ChatInputCommandInteraction,
   Client,
   Events,
   GatewayIntentBits,
+  MessageFlags,
 } from "discord.js";
 import { createServer } from "node:http";
 import { createChatActivityHandler } from "./chat-activity";
@@ -22,6 +24,33 @@ import { executeMessage } from "./commands/message";
 import { executeForumPost } from "./commands/forum-post";
 import { executeContests } from "./commands/contests";
 import { executeButtons, handleButtonAction } from "./commands/buttons";
+import { deferSlashCommand } from "./interaction-ack";
+
+async function executeSlashCommand(
+  interaction: ChatInputCommandInteraction,
+  client: Client,
+  database: ProfileDatabase,
+): Promise<void> {
+  if (interaction.commandName === "ping") {
+    await executePing(interaction);
+  } else if (interaction.commandName === "profile") {
+    await executeProfile(interaction, database);
+  } else if (interaction.commandName === "embed") {
+    await executeEmbed(interaction);
+  } else if (interaction.commandName === "spoints") {
+    await executeSPoints(interaction);
+  } else if (interaction.commandName === "message") {
+    await executeMessage(interaction);
+  } else if (interaction.commandName === "forum-post") {
+    await executeForumPost(interaction);
+  } else if (interaction.commandName === "contests") {
+    await executeContests(interaction, database);
+  } else if (interaction.commandName === "button") {
+    await executeButtons(interaction, client, database);
+  } else {
+    throw new Error(`Unsupported slash command /${interaction.commandName}.`);
+  }
+}
 
 async function start(): Promise<void> {
   const config = loadConfig();
@@ -89,6 +118,13 @@ async function start(): Promise<void> {
     try {
       if (interaction.isChatInputCommand()) {
         console.log(`Received slash command /${interaction.commandName}.`);
+        // Opening a modal is itself the initial response for /embed.
+        const commandInteraction = interaction.commandName === "embed"
+          ? interaction
+          : await deferSlashCommand(interaction);
+        await executeSlashCommand(commandInteraction, client, database);
+        console.log(`Completed slash command /${interaction.commandName}.`);
+        return;
       }
 
       if (interaction.isButton() && interaction.customId.startsWith("button-action:")) {
@@ -106,27 +142,13 @@ async function start(): Promise<void> {
         await handleEmbedChannelSelect(interaction);
       } else if (interaction.isModalSubmit() && interaction.customId.startsWith("embed:")) {
         await handleEmbedModal(interaction);
-      } else if (!interaction.isChatInputCommand()) {
+      } else {
         return;
-      } else if (interaction.commandName === "ping") {
-        await executePing(interaction);
-      } else if (interaction.commandName === "profile") {
-        await executeProfile(interaction, database);
-      } else if (interaction.commandName === "embed") {
-        await executeEmbed(interaction);
-      } else if (interaction.commandName === "spoints") {
-        await executeSPoints(interaction);
-      } else if (interaction.commandName === "message") {
-        await executeMessage(interaction);
-      } else if (interaction.commandName === "forum-post") {
-        await executeForumPost(interaction);
-      } else if (interaction.commandName === "contests") {
-        await executeContests(interaction, database);
-      } else if (interaction.commandName === "button") {
-        await executeButtons(interaction, client, database);
       }
     } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error);
+      const message = error instanceof Error
+        ? error.stack ?? error.message
+        : String(error);
       const commandContext = interaction.isChatInputCommand()
         ? ` for /${interaction.commandName}`
         : "";
@@ -136,16 +158,20 @@ async function start(): Promise<void> {
         try {
           const response = {
             content: "Something went wrong while handling this interaction.",
-            ephemeral: true,
           };
-          if (interaction.deferred || interaction.replied) {
+          if (interaction.deferred) {
+            await interaction.editReply(response);
+          } else if (interaction.replied) {
             await interaction.followUp(response);
           } else {
-            await interaction.reply(response);
+            await interaction.reply({
+              ...response,
+              flags: MessageFlags.Ephemeral,
+            });
           }
         } catch (responseError: unknown) {
           const detail = responseError instanceof Error
-            ? responseError.message
+            ? responseError.stack ?? responseError.message
             : String(responseError);
           console.error(`Interaction error response failed: ${detail}`);
         }

@@ -536,6 +536,8 @@ export async function executeButtons(
         : {}),
     });
   } catch (error: unknown) {
+    const detail = error instanceof Error ? error.message : String(error);
+    console.error(`Button message publish failed: ${detail}`);
     try {
       if (pollCreated && pollId) {
         await database.deleteEmbedPoll(pollId);

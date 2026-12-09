@@ -653,6 +653,7 @@ export async function handleEmbedButton(
   } catch (error: unknown) {
     session.publishing = false;
     const message = error instanceof Error ? error.message : "Discord could not publish the embed.";
+    console.error(`Embed publish failed: ${message}`);
     await interaction.reply({ content: message, ephemeral: true });
   }
 }

@@ -100,6 +100,7 @@ export async function executeMessage(
     channel = await interaction.guild.channels.fetch(targetChannelId);
   } catch (error: unknown) {
     const detail = error instanceof Error ? error.message : String(error);
+    console.error(`Message command could not fetch channel ${targetChannelId}: ${detail}`);
     await interaction.reply({
       content: `Could not find that channel: ${detail}`,
       ephemeral: true,
@@ -128,6 +129,7 @@ export async function executeMessage(
       });
     } catch (error: unknown) {
       const detail = error instanceof Error ? error.message : String(error);
+      console.error(`Message command could not create a forum post: ${detail}`);
       await interaction.reply({
         content: `Could not create the forum post: ${detail}`,
         ephemeral: true,
@@ -157,6 +159,7 @@ export async function executeMessage(
     await channel.send({ content });
   } catch (error: unknown) {
     const detail = error instanceof Error ? error.message : String(error);
+    console.error(`Message command could not send to channel ${targetChannelId}: ${detail}`);
     await interaction.reply({
       content: `Could not send the message: ${detail}`,
       ephemeral: true,
