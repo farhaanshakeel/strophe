@@ -7,5 +7,7 @@ export const pingCommand = new SlashCommandBuilder()
 export async function executePing(
   interaction: ChatInputCommandInteraction,
 ): Promise<void> {
+  console.log("Replying to /ping");
   await interaction.reply("Pong!");
+  console.log("Replied to /ping");
 }

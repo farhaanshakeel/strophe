@@ -33,11 +33,12 @@ function toEditReplyOptions(payload: unknown): EditReplyOptions {
 export async function deferSlashCommand(
   interaction: ChatInputCommandInteraction,
 ): Promise<ChatInputCommandInteraction> {
+  const ephemeral = isEphemeralCommand(interaction);
+  console.log(`Deferring /${interaction.commandName} (ephemeral: ${ephemeral})`);
   await interaction.deferReply(
-    isEphemeralCommand(interaction)
-      ? { flags: MessageFlags.Ephemeral }
-      : {},
+    ephemeral ? { flags: MessageFlags.Ephemeral } : {},
   );
+  console.log(`Deferred /${interaction.commandName} (ephemeral: ${ephemeral})`);
 
   return new Proxy(interaction, {
     get(target, property) {
